@@ -19,7 +19,7 @@ const LS = {
 };
 let tasks = LS.get('tasks', null);
 let acts = LS.get('acts', null);
-let settings = Object.assign({ rainPct: 50, windKmh: 25, locMode: 'auto', fixedLoc: null, reminderMin: 30, calDefault: true, todoSync: true, iconBadge: false, lastLoc: null }, LS.get('settings', {}));
+let settings = Object.assign({ rainPct: 50, windKmh: 25, locMode: 'auto', fixedLoc: null, reminderMin: 30, calDefault: true, todoSync: true, iconBadge: false, lastLoc: null, actTodo: true }, LS.get('settings', {}));
 let wxCache = LS.get('weather', null);
 let syncMeta = Object.assign({ last: null, pendingDeletes: [], pendingTodoDeletes: [] }, LS.get('sync', {}));
 const ui = { filter: 'All', wxOpen: false, syncMsgs: [], syncing: false, signedIn: false, account: null, sheet: null, form: null, wxError: '' };
@@ -362,8 +362,52 @@ async function getAll(url) {
   while (url) { const j = await g(url); out.push(...j.value); url = j['@odata.nextLink'] || null; }
   return out;
 }
+/* Activities -> your To Do "Tasks" list */
+const actNote = a => `Weekend Vibes activity · ${dayLong(a.date)} ${a.slot.toLowerCase()} · ${a.where.toLowerCase()}`;
+function actTodoBody(a) {
+  return { title: a.title, importance: 'normal', status: a.done ? 'completed' : 'notStarted',
+    dueDateTime: { dateTime: `${a.date}T00:00:00`, timeZone: TZ }, body: { contentType: 'text', content: actNote(a) } };
+}
+async function defaultTodoList() {
+  if (syncMeta.todoListId) return syncMeta.todoListId;
+  const lists = await getAll('/me/todo/lists?$top=100');
+  const l = lists.find(x => x.wellknownListName === 'defaultList') || lists.find(x => x.wellknownListName !== 'flaggedEmails');
+  if (!l) throw new Error('No To Do list found');
+  syncMeta.todoListId = l.id; syncMeta.todoListName = l.displayName; save();
+  return l.id;
+}
+async function pushAct(a) {
+  if (!ui.signedIn || !settings.actTodo || a.sample) return;
+  if (a.todoId) {
+    try {
+      const x = await g(`/me/todo/lists/${encodeURIComponent(a.todoList)}/tasks/${encodeURIComponent(a.todoId)}`, { method: 'PATCH', body: actTodoBody(a) });
+      a.todoMod = x && x.lastModifiedDateTime; a.todoDirty = false; return;
+    } catch (e) { if (e.status !== 404) throw e; a.todoId = null; }
+  }
+  const list = await defaultTodoList();
+  const x = await g(`/me/todo/lists/${encodeURIComponent(list)}/tasks`, { method: 'POST', body: actTodoBody(a) });
+  Object.assign(a, { todoId: x.id, todoList: list, todoMod: x.lastModifiedDateTime, todoDirty: false });
+}
+async function commitAct(a, msg) {
+  a.updatedAt = Date.now(); a.todoDirty = true; save(); render();
+  if (msg) toast(msg);
+  if (ui.signedIn && settings.actTodo && !a.sample) {
+    try { await pushAct(a); save(); render(); }
+    catch { toast('Saved. It’ll be added to your To Do list when Outlook is reachable.'); }
+  }
+}
+function applyActTodo(x, a, msgs) {
+  if (a.todoDirty) return;
+  if (a.done) { a.done = false; msgs.push(`${a.title}: reopened in To Do`); }
+  if (x.lastModifiedDateTime === a.todoMod) return;
+  const ch = []; const title = x.title || a.title; const date = todoDate(x.dueDateTime) || a.date;
+  if (title !== a.title) ch.push(`renamed from “${a.title}”`);
+  if (date !== a.date) ch.push('moved to ' + dayLong(date));
+  Object.assign(a, { title, date, todoMod: x.lastModifiedDateTime });
+  if (ch.length) msgs.push(`${a.title}: ${ch.join(', ')} in To Do`);
+}
 async function pullTodo(msgs) {
-  if (!settings.todoSync) return;
+  if (!settings.todoSync && !settings.actTodo) return;
   // Skip To Do's automatic "Flagged email" list: those already come in as flagged-email tasks
   const lists = (await getAll('/me/todo/lists?$top=100')).filter(l => l.wellknownListName !== 'flaggedEmails');
   const seen = new Set(), readOk = new Set();
@@ -376,10 +420,20 @@ async function pullTodo(msgs) {
       try { items = (await getAll(`${base}?$top=100`)).filter(x => x.status !== 'completed'); } catch { continue; }
     }
     readOk.add(l.id);
-    items.forEach(x => { seen.add(x.id); applyTodo(x, l, msgs); });
+    items.forEach(x => {
+      seen.add(x.id);
+      const a = acts.find(y => y.todoId === x.id);
+      if (a) applyActTodo(x, a, msgs);          // the To Do copy of an activity: never import it as a task
+      else if (settings.todoSync) applyTodo(x, l, msgs);
+    });
   }
   const listIds = new Set(lists.map(l => l.id));
-  for (const t of tasks.filter(x => x.todoId)) {
+  if (syncMeta.todoListId && !listIds.has(syncMeta.todoListId)) syncMeta.todoListId = null;
+  for (const a of acts.filter(x => x.todoId)) {
+    if (!listIds.has(a.todoList)) { a.todoId = null; a.todoList = null; continue; }
+    if (readOk.has(a.todoList) && !seen.has(a.todoId) && !a.done && !a.todoDirty) { a.done = true; msgs.push(`${a.title}: completed in To Do`); }
+  }
+  for (const t of tasks.filter(x => x.todoId && settings.todoSync)) {
     if (!listIds.has(t.todoList)) { t.todoId = null; t.todoList = null; continue; } // list was deleted
     if (readOk.has(t.todoList) && !seen.has(t.todoId) && !t.done && !t.todoDirty) {
       t.done = true; t.doneAt = Date.now(); msgs.push(`${t.title}: completed in To Do`);
@@ -400,6 +454,10 @@ async function syncAll(manual) {
       syncMeta.pendingTodoDeletes = syncMeta.pendingTodoDeletes.filter(x => x.id !== d.id);
     }
     for (const t of tasks.filter(x => x.todoDirty)) { try { await pushTodo(t); } catch { /* stays queued */ } }
+    if (settings.actTodo) {
+      const wkStart = weekend()[0];
+      for (const a of acts.filter(x => !x.sample && (x.todoDirty || (!x.todoId && !x.done && x.date >= wkStart)))) { try { await pushAct(a); } catch { /* stays queued */ } }
+    }
     await pullTodo(msgs);
     await pullCalendar(msgs);
     for (const t of tasks.filter(x => x.dirty)) { try { await pushTask(t); } catch { /* stays queued */ } }
@@ -462,11 +520,11 @@ async function deleteTask(id) {
   save(); closeSheet(); render();
   toast(`Deleted${t.todoId ? ' — also removed from To Do' : ''}${t.eventId ? ' — removed from your calendar' : ''}`);
 }
-function toggleAct(id) { const a = acts.find(x => x.id === id); if (!a) return; a.done = !a.done; save(); render(); }
+function toggleAct(id) { const a = acts.find(x => x.id === id); if (!a) return; a.done = !a.done; commitAct(a, a.todoId ? (a.done ? 'Marked complete in To Do' : 'Reopened in To Do') : ''); }
 function moveAct(id) {
   const a = acts.find(x => x.id === id); const b = bestSlot(); if (!a || !b) return;
-  a.date = b.date; a.slot = b.slot; save(); render();
-  toast(`${a.title} moved to ${dayLong(b.date)} ${b.slot.toLowerCase()}`);
+  a.date = b.date; a.slot = b.slot;
+  commitAct(a, `${a.title} moved to ${dayLong(b.date)} ${b.slot.toLowerCase()}${a.todoId ? ' — To Do updated' : ''}`);
 }
 function clearSamples() {
   tasks = tasks.filter(t => !t.sample); acts = acts.filter(a => !a.sample); save(); render(); toast('Sample items cleared');
@@ -574,6 +632,7 @@ function actHtml(a) {
     <button class="body" data-act="edit-act" data-id="${a.id}" aria-label="Edit ${esc(a.title)}">
       <div class="title">${esc(a.title)}</div>
       <div class="meta"><span class="chip c-slot">${dayShort(a.date)} ${a.slot.toLowerCase()}</span><span>${a.where}</span>
+      ${a.todoId ? `<span class="chip c-todo">☑ ${esc(syncMeta.todoListName || 'Tasks')}</span>` : ''}
       ${w ? `<span>${wxEmoji(w.code)} ${w.t}° · ${w.rain}%</span>` : ''}</div>
     </button></div>
     ${clash ? `<div class="warn" style="margin:-4px 0 10px 40px"><span>${esc(badReason(w))}</span>${better ? `<button data-act="move-act" data-id="${a.id}">Try ${dayShort(b.date)} ${b.slot.toLowerCase()}</button>` : ''}</div>` : ''}`;
@@ -678,6 +737,7 @@ function actSheet() {
     <div class="field"><span class="lbl">Day</span>${seg('date', [[sat, dayLong(sat)], [sun, dayLong(sun)]], f.date)}</div>
     <div class="field"><span class="lbl">Time of day</span>${seg('slot', SLOTS.map(s => [s.name, s.name]), f.slot)}</div>
     <div class="field"><span class="lbl">Setting</span>${seg('where', [['Outdoor', 'Outdoor'], ['Indoor', 'Indoor']], f.where)}</div>
+    ${settings.actTodo ? `<p class="hint">${f.todoId ? 'Linked to' : ui.signedIn ? 'Will be added to' : 'Once Outlook is connected, this goes into'} your To Do “${esc(syncMeta.todoListName || 'Tasks')}” list, due on ${dayLong(f.date)}.</p>` : ''}
     ${w ? `<div class="wxline ${bad ? 'bad' : 'ok'}">${wxEmoji(w.code)} ${dayLong(f.date)} ${f.slot.toLowerCase()}: ${w.t}°, ${w.rain}% rain, ${w.wind} km/h${bad ? ' — might be a wet one' : ' — looks good'}</div>` : ''}
     <div class="sheet-actions">${f.isNew ? '<button class="btn btn-ghost" data-act="close">Cancel</button>' : '<button class="btn btn-danger" data-act="delete-act">Delete</button>'}<button class="btn btn-sun" data-act="save-act">${f.isNew ? 'Add activity' : 'Save changes'}</button></div>`);
 }
@@ -690,6 +750,7 @@ function settingsSheet() {
       : `<p class="hint">${configured() ? 'Not connected.' : 'Needs a one-time setup first.'}</p><div class="sheet-actions"><button class="btn btn-foam" data-act="connect">Connect Outlook</button></div>`}
       <div class="toggle"><span id="ib-l">Show due count on app icon</span><button type="button" class="sw" role="switch" aria-labelledby="ib-l" aria-checked="${settings.iconBadge}" data-act="set-badge"><span></span></button></div>
       <p class="hint">Counts tasks due today or overdue. iPhone only updates the badge when the app has been opened. If it won't switch on: iPhone <b>Settings → Notifications → Weekend Vibes → Allow Notifications</b> and <b>Badges</b> on.</p>
+      <div class="toggle"><span id="at-l">Add activities to my To Do “Tasks” list</span><button type="button" class="sw" role="switch" aria-labelledby="at-l" aria-checked="${settings.actTodo}" data-act="set-acttodo"><span></span></button></div>
       <div class="toggle"><span id="td-l">Bring in my Microsoft To Do tasks</span><button type="button" class="sw" role="switch" aria-labelledby="td-l" aria-checked="${settings.todoSync}" data-act="set-todo"><span></span></button></div>
       <div class="toggle"><span id="cd-l">Add new tasks to calendar by default</span><button type="button" class="sw" role="switch" aria-labelledby="cd-l" aria-checked="${settings.calDefault}" data-act="set-caldefault"><span></span></button></div>
       <div class="field"><label for="s-rem">Calendar reminder</label><select id="s-rem" class="in" data-set="reminderMin">${[[0, 'No reminder'], [15, '15 minutes before'], [30, '30 minutes before'], [60, '1 hour before'], [120, '2 hours before']].map(([v, l]) => `<option value="${v}" ${settings.reminderMin === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -802,6 +863,7 @@ async function onClick(e) {
     case 'set-badge': if (settings.iconBadge) { settings.iconBadge = false; save(); lastBadge = null; updateIconBadge(); renderSheet(); } else enableIconBadge(); break;
     case 'loc-now': { const l = await refreshLocation(true); renderSheet(); if (l) { toast('Location updated'); loadWeather(true); } else toast(ui.locState === 'denied' ? 'Location is blocked. Follow the steps under “Stop iPhone asking every time”.' : 'Couldn’t get your location just now.'); break; }
     case 'show-due': ui.filter = 'Due'; render(); document.querySelector('.tabs')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); break;
+    case 'set-acttodo': settings.actTodo = !settings.actTodo; save(); renderSheet(); if (settings.actTodo) syncAll(false); break;
     case 'set-todo': settings.todoSync = !settings.todoSync; save(); renderSheet(); if (settings.todoSync) syncAll(false); break;
     case 'set-caldefault': settings.calDefault = !settings.calDefault; save(); renderSheet(); break;
     case 'find-town': findTown(); break;
@@ -822,11 +884,21 @@ async function onClick(e) {
       const f = ui.form; f.title = (f.title || '').trim();
       if (!f.title) { document.getElementById('f-err').textContent = 'Give the activity a name.'; document.getElementById('a-title').focus(); return; }
       const { isNew, ...data } = f; data.sample = false;
-      const a = acts.find(x => x.id === f.id); if (a) Object.assign(a, data); else acts.push(data);
-      save(); closeSheet(); render(); toast(isNew ? `${data.title} added` : 'Saved');
+      let a = acts.find(x => x.id === f.id); if (a) Object.assign(a, data); else { acts.push(data); a = data; }
+      closeSheet();
+      const todoNote = !settings.actTodo ? '' : ui.signedIn ? ' and to your To Do list' : '. It goes to To Do once Outlook is connected';
+      commitAct(a, isNew ? `${data.title} added to your plans${todoNote}` : `Saved${a.todoId ? ' — To Do updated' : ''}`);
       break;
     }
-    case 'delete-act': acts = acts.filter(x => x.id !== ui.form.id); save(); closeSheet(); render(); toast('Activity deleted'); break;
+    case 'delete-act': {
+      const a = acts.find(x => x.id === ui.form.id); acts = acts.filter(x => x !== a);
+      if (a && a.todoId) {
+        const d = { list: a.todoList, id: a.todoId };
+        if (ui.signedIn) { try { await g(`/me/todo/lists/${encodeURIComponent(d.list)}/tasks/${encodeURIComponent(d.id)}`, { method: 'DELETE' }); } catch (e) { if (e.status !== 404) syncMeta.pendingTodoDeletes.push(d); } }
+        else syncMeta.pendingTodoDeletes.push(d);
+      }
+      save(); closeSheet(); render(); toast(`Activity deleted${a && a.todoId ? ' — also removed from To Do' : ''}`); break;
+    }
   }
 }
 function onInput(e) {

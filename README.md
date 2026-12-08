@@ -121,6 +121,15 @@ Tap a task to edit it. When you tick off a repeating task, it moves to its next 
 
 Activities are the fun side of the weekend. Each one has a day, a time of day and a setting, and sits in **Weekend plans**.
 
+When Outlook is connected, each activity is also added to your Microsoft To Do **Tasks** list, which is the same list Outlook shows under Tasks:
+
+- **How it appears.** The To Do item has the activity's name and is due on its day. Its note gives the time of day and setting, for example "Weekend Vibes activity · Sunday afternoon · outdoor".
+- **Changes in the app.** Ticking, editing, moving (including "Try Sat morning") or deleting an activity updates To Do.
+- **Changes in To Do.** Completing, reopening, renaming or changing the due date there updates the activity.
+- **No duplicates.** An activity's To Do copy is never brought back in as a separate task.
+
+You can turn this off with **Settings → Add activities to my To Do "Tasks" list**.
+
 ### Weather
 
 The forecast comes from Open-Meteo, which is free and needs no account. It uses your phone's location, or a town you set in **Settings**.
