@@ -6,9 +6,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Weekend">
+<meta name="apple-mobile-web-app-title" content="Andrews Stuff">
 <meta name="theme-color" content="#042C53">
-<title>Weekend Vibes</title>
+<title>Andrews Stuff</title>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
@@ -38,7 +38,7 @@ body{font-family:var(--body);font-size:16px;line-height:1.45;color:var(--foam);
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 :focus-visible{outline:2px solid var(--sun-soft);outline-offset:2px}
-.wrap{max-width:560px;margin:0 auto;padding:12px 16px 120px}
+.wrap{max-width:560px;margin:0 auto;padding:12px 16px calc(110px + env(safe-area-inset-bottom,0px))}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
 /* Header */
@@ -158,6 +158,40 @@ code{background:var(--night);border-radius:6px;padding:1px 6px;font-size:13px}
 .toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--mint);color:var(--kelp);
   padding:10px 16px;border-radius:14px;font-size:14px;max-width:calc(100% - 32px);z-index:60;box-shadow:0 6px 20px rgba(0,0,0,.3)}
 a{color:var(--sun-soft)}
+.overline{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--haze);margin-bottom:2px}
+.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:40;display:flex;justify-content:center;gap:8px;
+  padding:8px 16px calc(8px + env(safe-area-inset-bottom,0px));background:rgba(3,27,51,.92);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-top:1px solid var(--tide-2)}
+.tabbar button{flex:1;max-width:260px;display:flex;flex-direction:column;align-items:center;gap:2px;background:transparent;border:none;color:var(--haze);font-size:12px;padding:6px 0;border-radius:12px;position:relative;min-height:52px}
+.tabbar button[aria-current="page"]{color:var(--foam);background:var(--tide)}
+.tb-ico{font-size:20px;line-height:1}
+.tb-badge{position:absolute;top:2px;left:calc(50% + 8px);background:#E24B4A;color:#fff;font-size:11px;font-weight:700;border-radius:999px;min-width:18px;height:18px;padding:0 5px;display:flex;align-items:center;justify-content:center}
+.tb-badge[hidden]{display:none}
+.toast{bottom:calc(84px + env(safe-area-inset-bottom,0px))!important}
+body[data-cdtheme=ocean]{background:linear-gradient(180deg,#042C53 0%,#031B33 70%) fixed}
+body[data-cdtheme=sunset]{background:linear-gradient(180deg,#712B13 0%,#2a1006 75%) fixed}
+body[data-cdtheme=bush]{background:linear-gradient(180deg,#27500A 0%,#0d1c04 75%) fixed}
+body[data-cdtheme=rose]{background:linear-gradient(180deg,#72243E 0%,#2a0c17 75%) fixed}
+body[data-cdtheme=night]{background:linear-gradient(180deg,#2C2C2A 0%,#121211 75%) fixed}
+.cd-mark{background:radial-gradient(circle,var(--foam) 0 40%,var(--wave) 41% 60%,transparent 61%);box-shadow:0 0 22px 6px rgba(55,138,221,.4)}
+.cd-list{display:flex;flex-direction:column;gap:8px}
+.cd{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:96px;padding:12px 14px;border-radius:16px;
+  border:1px solid transparent;color:#fff;text-align:left;background-size:cover;background-position:center}
+.cd-main{display:flex;flex-direction:column;min-width:0;gap:4px}
+.cd-title{font-family:var(--display);font-weight:700;font-size:17px;line-height:1.2;overflow-wrap:anywhere;text-shadow:0 1px 3px rgba(0,0,0,.5)}
+.cd-when{font-size:11.5px;opacity:.9;text-shadow:0 1px 2px rgba(0,0,0,.5)}
+.cd-left{display:flex;gap:6px;flex:none}
+.cd-left>span{display:flex;flex-direction:column;align-items:center;background:rgba(3,27,51,.55);border-radius:10px;padding:5px 7px;min-width:42px}
+.cd-left b{font-family:var(--display);font-size:20px;line-height:1.1}
+.cd-left i{font-style:normal;font-size:10px;opacity:.85}
+.cd-passed{font-size:12px;background:rgba(3,27,51,.55);border-radius:10px;padding:6px 10px}
+.cd-preview{height:120px;border-radius:12px;background-size:cover;background-position:center;border:1px solid var(--wave)}
+.swatch{width:38px;height:38px;border-radius:50%!important;padding:0!important;border:2px solid transparent!important}
+.swatch[aria-pressed="true"]{border-color:var(--foam)!important;box-shadow:0 0 0 2px var(--deep) inset}
+.imp-list{display:flex;flex-direction:column;gap:8px;margin-top:12px;max-height:50vh;overflow-y:auto}
+.imp{display:flex;align-items:center;gap:10px;background:var(--tide);border-radius:12px;padding:8px 10px;font-size:14px}
+.imp input{width:20px;height:20px;accent-color:var(--mint);flex:none}
+.imp-pic{width:44px;height:44px;border-radius:8px;background-size:cover;background-position:center;flex:none}
+.imp small{color:var(--mist)}
 .duebadge{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:26px;padding:0 7px;margin-left:6px;border-radius:999px;border:none;
   background:#E24B4A;color:#fff;font-family:var(--body);font-size:14px;font-weight:700;vertical-align:middle;position:relative;top:-3px}
 .duebar{width:100%;border:none;text-align:left;align-items:center;gap:12px;font-size:13px;cursor:pointer}
@@ -171,8 +205,13 @@ details summary{cursor:pointer;color:var(--sun-soft)}
 <div class="wrap" id="app" aria-live="polite"></div>
 <div id="sheet-root"></div>
 <div id="toast-root" role="status" aria-live="polite"></div>
+<nav class="tabbar" aria-label="Sections">
+  <button data-act="tab" data-v="tasks" aria-current="page"><span class="tb-ico" aria-hidden="true">☑︎</span>Tasks<span id="tab-due" class="tb-badge" hidden></span></button>
+  <button data-act="tab" data-v="countdowns" aria-current="false"><span class="tb-ico" aria-hidden="true">⏳</span>Countdowns</button>
+</nav>
 <script src="config.js"></script>
 <script src="msal-browser.min.js"></script>
 <script src="app.js"></script>
+<script src="countdowns.js"></script>
 </body>
 </html>

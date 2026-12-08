@@ -66,10 +66,7 @@ if (!tasks) {
     newTask({ title: 'Water the vege garden', date: sat, time: '08:00', dur: 30, pri: 'Whenever', where: 'Outdoor', recur: 'weekend', sample: true }),
     newTask({ title: 'Sort the garage shelves', date: sat, pri: 'Whenever', where: 'Indoor', sample: true })
   ];
-  acts = [
-    { id: uid(), title: 'Morning walk and coffee', date: sat, slot: 'Morning', where: 'Outdoor', done: false, sample: true },
-    { id: uid(), title: 'Movie night', date: sun, slot: 'Evening', where: 'Indoor', done: false, sample: true }
-  ];
+  acts = [];
   save();
 }
 acts = acts || [];
@@ -164,6 +161,49 @@ function bestSlot() {
   return best;
 }
 
+/* ---------- Task alerts ---------- */
+const ALERTS_TIMED = [[-1, 'No alert'], [0, 'At the time'], [5, '5 minutes before'], [15, '15 minutes before'], [30, '30 minutes before'], [60, '1 hour before'], [120, '2 hours before'], [1440, '1 day before']];
+const ALERTS_DAY = [[-1, 'No alert'], [900, 'Day before, 9 am'], [360, 'Day before, 6 pm']];
+const alertOpts = t => t.time ? ALERTS_TIMED : ALERTS_DAY;
+const defaultAlert = timed => timed ? (settings.reminderMin > 0 ? settings.reminderMin : -1) : -1;
+function alertMins(t) {
+  const m = t.alert !== undefined && t.alert !== null ? +t.alert : (settings.reminderMin > 0 ? (t.time ? settings.reminderMin : 900) : -1);
+  return alertOpts(t).some(([v]) => v === m) || (t.time && m >= 0) ? m : -1;
+}
+function alertAt(t) {
+  const m = alertMins(t); if (!t.date || m < 0) return null;
+  const [y, mo, d] = t.date.split('-').map(Number); const [h, mi] = (t.time || '00:00').split(':').map(Number);
+  return new Date(y, mo - 1, d, h, mi - m);
+}
+function alertShort(t) {
+  const m = alertMins(t); if (m < 0) return '';
+  const o = alertOpts(t).find(([v]) => v === m);
+  return o ? o[1].replace(' minutes', ' min') : `${m} min before`;
+}
+const localStamp = d => `${iso(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
+const alertTimers = new Map(); const alertFired = new Set();
+function scheduleAlerts() {
+  alertTimers.forEach(clearTimeout); alertTimers.clear();
+  const now = Date.now();
+  tasks.filter(t => !t.done).forEach(t => {
+    const at = alertAt(t); if (!at) return;
+    const ms = at.getTime() - now; const key = t.id + '|' + at.getTime();
+    if (ms <= 0 || ms > 24 * 3600e3 || alertFired.has(key)) return;
+    alertTimers.set(key, setTimeout(() => fireAlert(t, key), ms));
+  });
+}
+async function fireAlert(t, key) {
+  alertFired.add(key);
+  const when = t.time ? `${fmtD(t.date)} at ${fmtT(t.time)}` : fmtD(t.date);
+  toast(`⏰ ${t.title} — ${when}`);
+  try {
+    if ('Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
+      const reg = await navigator.serviceWorker.ready;
+      await reg.showNotification('Weekend Vibes', { body: `${t.title} — ${when}`, icon: 'icons/icon-192.png', tag: key });
+    }
+  } catch { /* the in-app message above still shows */ }
+}
+
 /* ---------- Microsoft sign-in and Graph ---------- */
 const SCOPES = ['User.Read', 'Mail.ReadWrite', 'Calendars.ReadWrite', 'Tasks.ReadWrite'];
 const IANA = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Pacific/Auckland';
@@ -228,11 +268,11 @@ function eventBody(t) {
     const end = addMins(t.date, t.time, t.dur || 60);
     return { subject, body, categories: [CAT], showAs: 'busy',
       start: { dateTime: `${t.date}T${t.time}:00`, timeZone: TZ }, end: { dateTime: `${end.date}T${end.time}:00`, timeZone: TZ },
-      isAllDay: false, isReminderOn: settings.reminderMin > 0, reminderMinutesBeforeStart: settings.reminderMin || 0 };
+      isAllDay: false, isReminderOn: alertMins(t) >= 0, reminderMinutesBeforeStart: Math.max(0, alertMins(t)) };
   }
   return { subject, body, categories: [CAT], showAs: 'free', isAllDay: true,
     start: { dateTime: `${t.date}T00:00:00`, timeZone: TZ }, end: { dateTime: `${addDays(t.date, 1)}T00:00:00`, timeZone: TZ },
-    isReminderOn: settings.reminderMin > 0, reminderMinutesBeforeStart: settings.reminderMin > 0 ? 15 * 60 : 0 };
+    isReminderOn: alertMins(t) >= 0, reminderMinutesBeforeStart: Math.max(0, alertMins(t)) };
 }
 async function pushTask(t) {
   if (!ui.signedIn) { t.dirty = true; return; }
@@ -258,12 +298,13 @@ function fromEvent(e) {
   const date = sd.slice(0, 10);
   const time = e.isAllDay ? '' : sd.slice(11, 16);
   const dur = e.isAllDay ? 60 : Math.max(15, Math.round((Date.parse(ed.slice(0, 19) + 'Z') - Date.parse(sd.slice(0, 19) + 'Z')) / 60000));
-  return { date, time, dur, title: (e.subject || 'Untitled').replace(/^Done:\s*/i, '') };
+  const alert = e.isReminderOn === false ? -1 : (typeof e.reminderMinutesBeforeStart === 'number' ? e.reminderMinutesBeforeStart : undefined);
+  return { date, time, dur, alert, title: (e.subject || 'Untitled').replace(/^Done:\s*/i, '') };
 }
 async function pullCalendar(msgs) {
   const start = addDays(today(), -7), end = addDays(today(), 120);
   let url = `/me/calendarView?startDateTime=${start}T00:00:00&endDateTime=${end}T23:59:59` +
-    '&$select=id,subject,start,end,isAllDay,categories,lastModifiedDateTime,isCancelled&$top=250';
+    '&$select=id,subject,start,end,isAllDay,categories,lastModifiedDateTime,isCancelled,isReminderOn,reminderMinutesBeforeStart&$top=250';
   const evs = [];
   while (url) { const j = await g(url); evs.push(...j.value.filter(e => (e.categories || []).includes(CAT) && !e.isCancelled)); url = j['@odata.nextLink'] || null; }
   const byId = new Map(evs.map(e => [e.id, e]));
@@ -284,7 +325,9 @@ async function pullCalendar(msgs) {
     if (r.time !== t.time) ch.push(r.time ? 'now ' + fmtT(r.time) : 'now all day');
     if (r.time && r.dur !== t.dur) ch.push(durLabel(r.dur));
     if (r.title !== t.title) ch.push(`renamed from “${t.title}”`);
+    if (r.alert !== undefined && r.alert !== alertMins(t)) ch.push(r.alert < 0 ? 'alert turned off' : 'alert changed');
     Object.assign(t, { date: r.date, time: r.time, dur: r.time ? r.dur : t.dur, title: r.title, evMod: e.lastModifiedDateTime, dirty: false });
+    if (r.alert !== undefined) t.alert = r.alert;
     if (ch.length) { t.olChanged = true; msgs.push(`${t.title}: ${ch.join(', ')}`); }
   }
   for (const e of byId.values()) {
@@ -325,6 +368,7 @@ function todoDate(d) {
 function todoBody(t) {
   return { title: t.title, importance: PRI_TO_IMP[t.pri] || 'normal', status: t.done ? 'completed' : 'notStarted',
     dueDateTime: t.date ? { dateTime: `${t.date}T00:00:00`, timeZone: TZ } : null,
+    isReminderOn: !!alertAt(t), reminderDateTime: alertAt(t) ? { dateTime: localStamp(alertAt(t)), timeZone: TZ } : null,
     body: { contentType: 'text', content: t.notes || '' } };
 }
 async function pushTodo(t) {
@@ -462,6 +506,7 @@ async function syncAll(manual) {
     await pullCalendar(msgs);
     for (const t of tasks.filter(x => x.dirty)) { try { await pushTask(t); } catch { /* stays queued */ } }
     await syncEmail(msgs);
+    await cdSync();
     syncMeta.last = Date.now();
     ui.syncMsgs = msgs;
     if (manual && !msgs.length) toast('Everything’s up to date');
@@ -617,6 +662,7 @@ function taskHtml(t) {
         ${w ? `<span>${wxEmoji(w.code)} ${w.rain}%</span>` : ''}
         ${t.where !== 'Anywhere' ? `<span>${t.where}</span>` : ''}
         ${t.recur !== 'none' ? `<span>↻ ${RECURS[t.recur]}</span>` : ''}
+        ${!t.done && alertShort(t) ? `<span>🔔 ${alertShort(t)}</span>` : ''}
         ${t.cal ? `<span>${!ui.signedIn ? '📅 Waiting to sync' : t.dirty ? '📅 Syncing' : '📅 In calendar'}</span>` : ''}
       </div>
     </button></div>
@@ -638,6 +684,7 @@ function actHtml(a) {
     ${clash ? `<div class="warn" style="margin:-4px 0 10px 40px"><span>${esc(badReason(w))}</span>${better ? `<button data-act="move-act" data-id="${a.id}">Try ${dayShort(b.date)} ${b.slot.toLowerCase()}</button>` : ''}</div>` : ''}`;
 }
 function render() {
+  if (ui.tab === 'countdowns') { renderCountdowns(); updateTabbar(); updateIconBadge(); return; }
   const [sat, sun] = weekend(); const td = today();
   const open = tasks.filter(t => !t.done);
   const clashes = open.filter(t => t.where === 'Outdoor' && isBad(t.date && wxFor(t.date, t.time))).length +
@@ -655,7 +702,7 @@ function render() {
 
   document.getElementById('app').innerHTML = `
   <header class="top">
-    <div class="brand"><div class="sunmark" aria-hidden="true"></div><div><h1>Weekend Vibes${dueNow ? ` <button class="duebadge" data-act="show-due" aria-label="${dueNow} task${dueNow === 1 ? '' : 's'} due now. Show them">${dueNow}</button>` : ''}</h1>
+    <div class="brand"><div class="sunmark" aria-hidden="true"></div><div><div class="overline">Andrews Stuff</div><h1>Weekend Vibes${dueNow ? ` <button class="duebadge" data-act="show-due" aria-label="${dueNow} task${dueNow === 1 ? '' : 's'} due now. Show them">${dueNow}</button>` : ''}</h1>
       <div class="sub">${fmtD(sat)} – ${fmtD(sun)}${ui.signedIn && lastSync ? ` · synced ${lastSync}` : ''}</div></div></div>
     <div style="display:flex;gap:8px">
       <button class="iconbtn ${ui.syncing ? 'spin' : ''} ${pending && ui.signedIn ? 'attn' : ''}" data-act="sync" aria-label="${ui.signedIn ? 'Sync with Outlook' : 'Connect Outlook'}">${I.refresh}</button>
@@ -668,23 +715,23 @@ function render() {
   ${!ui.signedIn ? `<div class="note connect"><p>Bring in flagged emails and sync tasks with your Hotmail calendar.</p><button class="btn btn-foam btn-sm" data-act="connect">Connect Outlook</button></div>` : ''}
   ${tasks.some(t => t.sample) || acts.some(a => a.sample) ? `<div class="note sample"><p>These are sample items to show how things work.</p><button class="btn btn-ghost btn-sm" data-act="clear-samples">Clear samples</button></div>` : ''}
   <div class="pills">
-    <span class="pill p-plan">${visActs.filter(a => !a.done).length} plans</span>
+    ${visActs.some(a => !a.done) ? `<span class="pill p-plan">${visActs.filter(a => !a.done).length} plans</span>` : ''}
     <span class="pill p-todo">${open.length} to do</span>
     <span class="pill p-done">${tasks.length - open.length} done</span>
     ${ui.signedIn ? `<span class="pill p-sync">${tasks.filter(t => t.cal).length} in calendar</span>` : ''}
     ${clashes ? `<span class="pill p-clash">${clashes} weather clash${clashes > 1 ? 'es' : ''}</span>` : ''}
   </div>
-  <div class="actions">
-    <button class="btn btn-sun" data-act="new-act">＋ Add activity</button>
+  <div class="actions" style="grid-template-columns:1fr">
     <button class="btn btn-foam" data-act="new-task">＋ Add task</button>
   </div>
-  <div class="sec"><h2>Weekend plans</h2>${b ? `<span>Driest: ${dayShort(b.date)} ${b.slot.toLowerCase()}</span>` : ''}</div>
-  ${visActs.map(actHtml).join('') || '<p class="empty">Nothing planned yet. Add something fun for the weekend.</p>'}
+  ${visActs.length ? `<div class="sec"><h2>Weekend plans</h2>${b ? `<span>Driest: ${dayShort(b.date)} ${b.slot.toLowerCase()}</span>` : ''}</div>${visActs.map(actHtml).join('')}` : ''}
   <div class="sec"><h2>Tasks</h2></div>
   <div class="tabs" role="group" aria-label="Filter tasks">${['All', 'To do', 'Outdoor', `Due${dueNow ? ' (' + dueNow + ')' : ''}`, ...(tasks.some(t => t.todoId) ? ['From To Do'] : []), 'Completed'].map(x => `<button class="tab" aria-pressed="${f === x.replace(/ \(\d+\)$/, '')}" data-act="filter" data-v="${x.replace(/ \(\d+\)$/, '')}">${x}</button>`).join('')}</div>
   ${list.map(taskHtml).join('') || `<p class="empty">${f === 'Completed' ? 'Nothing ticked off yet.' : 'No tasks here. Tap Add task to create one.'}</p>`}
   <div class="foot"><button class="btn btn-ghost btn-sm" data-act="export">Export list</button><button class="btn btn-ghost btn-sm" data-act="settings">Settings</button></div>`;
   updateIconBadge();
+  scheduleAlerts();
+  if (typeof updateTabbar === 'function') updateTabbar();
 }
 
 /* ---------- Sheets ---------- */
@@ -695,7 +742,8 @@ function openSheet(kind, id) {
   const [sat] = weekend();
   if (kind === 'task') {
     const t = id ? tasks.find(x => x.id === id) : null;
-    ui.form = t ? { ...t } : newTask({ date: sat, where: 'Outdoor', cal: settings.calDefault });
+    ui.form = t ? { ...t } : newTask({ date: sat, where: 'Outdoor', cal: settings.calDefault, alert: -1 });
+    ui.form.alert = alertMins(ui.form);
     ui.form.isNew = !t;
   } else if (kind === 'act') {
     const a = id ? acts.find(x => x.id === id) : null;
@@ -718,6 +766,8 @@ function taskSheet() {
     <div class="row"><div class="field"><label for="f-date">Due date</label><input id="f-date" type="date" class="in" data-k="date" value="${esc(f.date)}"></div>
       <div class="field"><label for="f-time">Time <span style="opacity:.7">(optional)</span></label><input id="f-time" type="time" class="in" data-k="time" value="${esc(f.time)}" step="900"></div></div>
     ${f.time ? `<div class="field"><span class="lbl">How long</span>${seg('dur', DURS, f.dur)}</div>` : ''}
+    <div class="field"><label for="f-alert">Alert</label><select id="f-alert" class="in" data-k="alert" ${f.date ? '' : 'disabled'}>${alertOpts(f).map(([v, l]) => `<option value="${v}" ${alertMins(f) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      ${!f.date ? '<p class="hint">Add a due date to set an alert.</p>' : alertAt(f) ? `<p class="hint">Alerts you ${alertAt(f).toLocaleString('en-NZ', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}${f.cal || f.todoId ? ` on your iPhone through ${[f.cal ? 'your Hotmail calendar' : '', f.todoId ? 'To Do' : ''].filter(Boolean).join(' and ')}` : ''}.</p>${!f.cal && !f.todoId ? '<p class="hint warnc">Turn on “Add to Hotmail calendar” below so the alert reaches you when the app is closed. Otherwise it only shows while the app is open.</p>' : ''}` : ''}</div>
     <div class="field"><span class="lbl">Priority</span>${seg('pri', PRIS.map(p => [p, p]), f.pri)}</div>
     <div class="field"><span class="lbl">Setting</span>${seg('where', WHERES.map(p => [p, p]), f.where)}</div>
     <div class="field"><label for="f-recur">Repeats</label><select id="f-recur" class="in" data-k="recur">${Object.entries(RECURS).map(([k, l]) => `<option value="${k}" ${f.recur === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
@@ -750,11 +800,11 @@ function settingsSheet() {
       : `<p class="hint">${configured() ? 'Not connected.' : 'Needs a one-time setup first.'}</p><div class="sheet-actions"><button class="btn btn-foam" data-act="connect">Connect Outlook</button></div>`}
       <div class="toggle"><span id="ib-l">Show due count on app icon</span><button type="button" class="sw" role="switch" aria-labelledby="ib-l" aria-checked="${settings.iconBadge}" data-act="set-badge"><span></span></button></div>
       <p class="hint">Counts tasks due today or overdue. iPhone only updates the badge when the app has been opened. If it won't switch on: iPhone <b>Settings → Notifications → Weekend Vibes → Allow Notifications</b> and <b>Badges</b> on.</p>
-      <div class="toggle"><span id="at-l">Add activities to my To Do “Tasks” list</span><button type="button" class="sw" role="switch" aria-labelledby="at-l" aria-checked="${settings.actTodo}" data-act="set-acttodo"><span></span></button></div>
+      ${acts.length ? `<div class="toggle"><span id="at-l">Add activities to my To Do “Tasks” list</span><button type="button" class="sw" role="switch" aria-labelledby="at-l" aria-checked="${settings.actTodo}" data-act="set-acttodo"><span></span></button></div>` : ''}
       <div class="toggle"><span id="td-l">Bring in my Microsoft To Do tasks</span><button type="button" class="sw" role="switch" aria-labelledby="td-l" aria-checked="${settings.todoSync}" data-act="set-todo"><span></span></button></div>
       <div class="toggle"><span id="cd-l">Add new tasks to calendar by default</span><button type="button" class="sw" role="switch" aria-labelledby="cd-l" aria-checked="${settings.calDefault}" data-act="set-caldefault"><span></span></button></div>
-      <div class="field"><label for="s-rem">Calendar reminder</label><select id="s-rem" class="in" data-set="reminderMin">${[[0, 'No reminder'], [15, '15 minutes before'], [30, '30 minutes before'], [60, '1 hour before'], [120, '2 hours before']].map(([v, l]) => `<option value="${v}" ${settings.reminderMin === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-      <p class="hint">All-day tasks remind you the afternoon before.</p></div>
+      <div class="field"><label for="s-rem">Default alert for new tasks with a time</label><select id="s-rem" class="in" data-set="reminderMin">${[[0, 'No alert'], [5, '5 minutes before'], [15, '15 minutes before'], [30, '30 minutes before'], [60, '1 hour before'], [120, '2 hours before']].map(([v, l]) => `<option value="${v}" ${settings.reminderMin === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <p class="hint">You can change the alert on any task when you add or edit it.</p></div>
     </div>
     <div class="setgroup"><h4>Weather</h4>
       <div class="field"><span class="lbl">Forecast location</span>${seg('locMode', [['auto', 'Use my location'], ['fixed', 'Set a town']], settings.locMode)}</div>
@@ -773,6 +823,10 @@ function settingsSheet() {
       <div class="field"><label for="s-rain">Warn about outdoor plans when rain chance is ${settings.rainPct}% or more</label><input id="s-rain" class="range" type="range" min="20" max="90" step="5" value="${settings.rainPct}" data-set="rainPct"></div>
       <div class="field"><label for="s-wind">…or wind is ${settings.windKmh} km/h or more</label><input id="s-wind" class="range" type="range" min="10" max="60" step="5" value="${settings.windKmh}" data-set="windKmh"></div>
     </div>
+    <div class="setgroup"><h4>Backup</h4><p class="hint">Saves your tasks, countdowns (with pictures) and settings to one file. Do this before removing the app from your Home Screen.</p>
+      <div class="sheet-actions"><button class="btn btn-foam" data-act="backup-all">Back up everything</button><label class="btn btn-ghost" for="restore-file" style="cursor:pointer">Restore from a file</label></div>
+      <input id="restore-file" type="file" accept=".json,application/json" class="sr">
+      <p class="hint">“Restore from a file” also reads the backup from your old Countdown app.</p></div>
     <div class="setgroup"><h4>Your data</h4><p class="hint">Everything is stored on this phone. Outlook data goes only between your phone and Microsoft.</p>
       <div class="sheet-actions"><button class="btn btn-ghost" data-act="export">Export list</button><button class="btn btn-danger" data-act="clear-done">Clear completed</button></div></div>
     <div class="sheet-actions"><button class="btn btn-foam" data-act="close">Done</button></div>`);
@@ -792,7 +846,7 @@ function exportSheet() {
 }
 function renderSheet() {
   const r = document.getElementById('sheet-root');
-  const map = { task: taskSheet, act: actSheet, settings: settingsSheet, setup: setupSheet, export: exportSheet };
+  const map = { task: taskSheet, act: actSheet, settings: settingsSheet, setup: setupSheet, export: exportSheet, cd: cdSheet, cdtheme: cdThemeSheet, cdimport: cdImportSheet, restore: restoreSheet };
   const active = document.activeElement?.id;
   r.innerHTML = ui.sheet ? map[ui.sheet]() : '';
   if (active) document.getElementById(active)?.focus();
@@ -832,6 +886,7 @@ async function onClick(e) {
   const el = e.target.closest('[data-act]'); if (!el) return;
   const act = el.dataset.act, id = el.dataset.id;
   if (act === 'scrim') { if (e.target === el) closeSheet(); return; }
+  if (await cdClick(act, el)) return;
   switch (act) {
     case 'wx': ui.wxOpen = !ui.wxOpen; render(); break;
     case 'sync': ui.signedIn ? syncAll(true) : signIn(); break;
@@ -902,8 +957,21 @@ async function onClick(e) {
   }
 }
 function onInput(e) {
+  if (cdInput(e)) return;
   const el = e.target;
+  if (el.dataset.k === 'alert' && ui.form) {
+    ui.form.alert = +el.value;
+    if (e.type === 'change') {
+      if (ui.form.alert >= 0 && !ui.form.cal && !ui.form.todoId && ui.form.date) { ui.form.cal = true; toast('Calendar switched on so the alert reaches your iPhone'); }
+      renderSheet();
+    }
+    return;
+  }
   if (el.dataset.k && ui.form) {
+    if (el.dataset.k === 'time' && e.type === 'change' && !!el.value !== !!ui.form.time) {
+      const was = alertMins(ui.form); ui.form.time = el.value;
+      if (!alertOpts(ui.form).some(([v]) => v === was)) ui.form.alert = defaultAlert(!!el.value);
+    }
     ui.form[el.dataset.k] = el.value;
     if (el.dataset.k === 'title') { const er = document.getElementById('f-err'); if (er) er.textContent = ''; }
     if (['date', 'time', 'recur'].includes(el.dataset.k) && e.type === 'change') renderSheet();
@@ -914,7 +982,7 @@ function onInput(e) {
       if (el.dataset.set === 'rainPct' && lbl) lbl.textContent = `Warn about outdoor plans when rain chance is ${el.value}% or more`;
       if (el.dataset.set === 'windKmh' && lbl) lbl.textContent = `…or wind is ${el.value} km/h or more`; }
     render();
-    if (el.dataset.set === 'reminderMin' && ui.signedIn) tasks.filter(t => t.cal).forEach(t => commit(t, { quiet: true }));
+    // Existing tasks keep their own alerts; the default only applies to new tasks
   }
 }
 async function findTown() {
@@ -939,21 +1007,21 @@ document.addEventListener('keydown', e => {
   }
   if (ui.sheet || e.target.matches('input,textarea,select') || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'n') { e.preventDefault(); openSheet('task'); }
-  if (e.key === 'a') { e.preventDefault(); openSheet('act'); }
   if (e.key === 'r') { e.preventDefault(); ui.signedIn ? syncAll(true) : signIn(); }
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') { loadWeather(false); if (ui.signedIn) syncAll(false); render(); }
+  if (document.visibilityState === 'visible') { cdCheck(); loadWeather(false); if (ui.signedIn) syncAll(false); render(); }
   else { lastBadge = null; updateIconBadge(); }
 });
 
 /* ---------- Start ---------- */
-(async function start() {
+document.addEventListener('DOMContentLoaded', async function start() {
   locPermission().then(st => { ui.locState = st === 'unknown' ? ui.locState : st; });
   render();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   await initAuth();
+  await cdInit();
   render();
   loadWeather(false);
   if (ui.signedIn) syncAll(false);
-})();
+});

@@ -1,7 +1,7 @@
 {
-  "name": "Weekend Vibes",
-  "short_name": "Weekend",
-  "description": "Plan weekend tasks and activities around the weather, synced with Outlook.",
+  "name": "Andrews Stuff",
+  "short_name": "Andrews Stuff",
+  "description": "Weekend tasks synced with Outlook, plus countdowns.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

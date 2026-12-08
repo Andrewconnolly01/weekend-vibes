@@ -1,13 +1,14 @@
-# Weekend Vibes 2.0
+# Andrews Stuff 3.0
 
-Plan your weekend tasks and activities around the weather, with flagged Hotmail emails and two-way Outlook calendar sync.
+One app with two tabs: **Tasks** (Weekend Vibes — tasks planned around the weather, synced with Outlook, To Do and your Hotmail calendar) and **Countdowns**. It still lives in the `weekend-vibes` repository at the same web address.
 
 ## What's in this folder
 
 | File | What it does |
 |---|---|
 | `index.html` | The app's page and styling |
-| `app.js` | Everything the app does |
+| `app.js` | Tasks, weather and Outlook sync |
+| `countdowns.js` | Countdowns, backup and restore |
 | `config.js` | Your settings — this is the only file you edit |
 | `manifest.json` | Lets the iPhone install it as a home-screen app |
 | `sw.js` | Keeps the app working offline |
@@ -102,6 +103,31 @@ What happens after 30 days: the free Azure credit expires, and Microsoft emails 
 
 ---
 
+## Countdowns
+
+Use the **Countdowns** tab at the bottom of the screen.
+
+Each countdown has:
+
+- a name, date and time
+- an optional background picture
+- a colour
+
+The cards show the days, hours and minutes left and update as you watch. Use the 🎨 button to change the page theme: Ocean, Sunset, Bush, Rose or Night.
+
+**When a countdown reaches zero.** It either moves to the **Closed** tab, or starts again every week, month or year, depending on what you chose. You'll see a message if the app is open at the time.
+
+**Calendar alerts.** Switch on **Alert me through my Hotmail calendar** to add the countdown to your calendar with an alert, so your iPhone notifies you even when the app is closed. These events use the category "Andrews Stuff Countdown" and are never brought in as tasks. This sync is one-way: changing the event in Outlook doesn't change the countdown.
+
+**Where they're stored.** Countdowns and their pictures are stored on your phone.
+
+## Backup and restore
+
+- **Settings → Back up everything** saves your tasks, countdowns, pictures and settings to one file.
+- **Settings → Restore from a file** reads either that backup or a backup from the old Countdown app.
+
+Always back up before removing the app from your Home Screen. Removing it deletes what it has stored on the phone.
+
 ## How it works
 
 ### Tasks
@@ -117,18 +143,24 @@ Each task can have:
 
 Tap a task to edit it. When you tick off a repeating task, it moves to its next date.
 
+### Task alerts
+
+When you add or edit a task, choose an **Alert**:
+
+- **Tasks with a time:** at the time, 5, 15 or 30 minutes before, 1 or 2 hours before, or 1 day before.
+- **Tasks without a time:** the day before at 9 am, or the day before at 6 pm.
+
+How the alert reaches you:
+
+- **Through your Hotmail calendar.** The alert becomes the calendar event's reminder, so your iPhone notifies you even when the app is closed. Choosing an alert switches **Add to Hotmail calendar** on automatically.
+- **Through To Do.** Tasks from To Do also get a To Do reminder at the same time.
+- **Inside the app.** If the app is open when the alert is due, it shows a message there too.
+- **Changes in Outlook.** If you change or turn off a reminder on the event in Outlook, the task's alert updates.
+- **Default.** The alert for new tasks is set in **Settings → Default alert for new tasks with a time**.
+
 ### Activities
 
-Activities are the fun side of the weekend. Each one has a day, a time of day and a setting, and sits in **Weekend plans**.
-
-When Outlook is connected, each activity is also added to your Microsoft To Do **Tasks** list, which is the same list Outlook shows under Tasks:
-
-- **How it appears.** The To Do item has the activity's name and is due on its day. Its note gives the time of day and setting, for example "Weekend Vibes activity · Sunday afternoon · outdoor".
-- **Changes in the app.** Ticking, editing, moving (including "Try Sat morning") or deleting an activity updates To Do.
-- **Changes in To Do.** Completing, reopening, renaming or changing the due date there updates the activity.
-- **No duplicates.** An activity's To Do copy is never brought back in as a separate task.
-
-You can turn this off with **Settings → Add activities to my To Do "Tasks" list**.
+Adding new activities has been removed. Any activities you already have still show under **Weekend plans**, and you can edit, tick off or delete them.
 
 ### Weather
 

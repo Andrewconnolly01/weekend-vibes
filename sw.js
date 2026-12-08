@@ -1,6 +1,6 @@
 // Weekend Vibes service worker: keeps the app working offline.
-const CACHE = 'weekend-vibes-v2.3.0';
-const SHELL = ['./', './index.html', './config.js', './manifest.json', './app.js', './msal-browser.min.js',
+const CACHE = 'andrews-stuff-v3.0.0';
+const SHELL = ['./', './index.html', './config.js', './manifest.json', './app.js', './countdowns.js', './msal-browser.min.js',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {
